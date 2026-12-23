@@ -118,6 +118,27 @@ bool Kit::init(const std::string &assets_dir)
         refs[i]->font = &faces_[i];
         refs[i]->texture = renderer.create_font_texture(faces_[i]);
     }
+    // Japanese fallback: covers hiragana/katakana/fullwidth/CJK punctuation so
+    // Japanese game names don't render as missing-glyph tofu.
+    {
+        std::string data;
+        const std::string path = assets + "/fonts/japanese-fallback.huifont";
+        if (hui::save::read_file(path, &data) && jp_fallback_.load(data))
+        {
+            jp_fallback_ready_ = true;
+            const std::uint32_t tex = renderer.create_font_texture(jp_fallback_);
+            for (int i = 0; i < 6; i++)
+            {
+                refs[i]->fallback = &jp_fallback_;
+                refs[i]->fallback_texture = tex;
+            }
+            say("ui kit: Japanese fallback font loaded");
+        }
+        else
+        {
+            say("ui kit: no Japanese fallback font at %s", path.c_str());
+        }
+    }
     if (!catalog.build_covers(renderer, fonts))
         say("ui kit: no sample covers");
 

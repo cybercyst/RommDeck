@@ -64,6 +64,8 @@ class Kit
     void load_sound_pack(const std::string &dir);
 
     hui::gfx::Font faces_[6];
+    hui::gfx::Font jp_fallback_;
+    bool jp_fallback_ready_ = false;
     SDL_Gamepad *pad_ = nullptr;
     SDL_AudioStream *audio_ = nullptr;
     std::string pad_named_;  // the pad last logged, so coming back from the background is quiet

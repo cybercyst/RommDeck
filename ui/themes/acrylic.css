@@ -13,7 +13,7 @@
     linear-gradient(160deg, #0b1026 0%, #1b1f4a 100%);
   --text: #ffffff;
   --text-muted: rgba(255, 255, 255, .7);
-  --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font: "Inter", "Noto Sans CJK JP", "Noto Sans JP", "Yu Gothic UI", "Meiryo", system-ui, -apple-system, "Segoe UI", sans-serif;
 
   --header: rgba(20, 24, 46, .55);
   --surface: rgba(28, 33, 64, .5);

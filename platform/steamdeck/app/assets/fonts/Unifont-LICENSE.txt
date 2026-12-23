@@ -1,0 +1,5 @@
+Unifont (used for japanese-fallback.huifont)
+Source font: unifont_jp.otf (Unifont 18.0.02)
+License: Dual-licensed under the SIL Open Font License 1.1 (OFL-1.1) and
+GNU GPL v2+ with the GNU Font Embedding Exception.
+Project: https://unifoundry.com/unifont/

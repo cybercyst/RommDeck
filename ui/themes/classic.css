@@ -7,8 +7,8 @@
   --backdrop: none;              /* a background-image painted under everything */
   --text: #e8eaf0;
   --text-muted: #9aa1b2;
-  --font: system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, Menlo, monospace;
+  --font: system-ui, -apple-system, "Segoe UI", "Noto Sans CJK JP", "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif;
+  --font-mono: ui-monospace, Menlo, "Noto Sans Mono CJK JP", monospace;
 
   /* Surfaces */
   --header: #181b24;

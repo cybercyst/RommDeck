@@ -1,6 +1,101 @@
-diff -ruN a/src/gfx/draw_list.hpp b/src/gfx/draw_list.hpp
---- a/src/gfx/draw_list.hpp	2026-11-05 17:27:20.029658365 -0500
-+++ b/src/gfx/draw_list.hpp	2026-11-05 17:27:20.048580174 -0500
+--- a/src/gfx/draw_list.cpp
++++ b/src/gfx/draw_list.cpp
+@@ -271,26 +271,76 @@
+ }
+ 
+ float DrawList::text(const Font &font, std::uint32_t font_texture, std::string_view text, float x,
+-                     float baseline, float size, Color color, Align align, float tracking)
+-{
+-    glyph_scratch_.clear();
+-    const float width = font.layout(text, x, baseline, size, align, glyph_scratch_, tracking);
++                     float baseline, float size, Color color, Align align, float tracking,
++                     const Font *fallback, std::uint32_t fallback_texture)
++{
+     const float range = font.sdf_range(size) * transform_.scale;
+-    // A font handle names a slot the shader samples by itself: such glyphs
+-    // join the current run. Any other texture is bound per run, as images are.
+     const bool slotted = is_font_handle(font_texture);
+     const float slot = slotted ? static_cast<float>(font_texture & 0xfu) : 0.0f;
+-    for (const GlyphQuad &q : glyph_scratch_)
+-    {
+-        Instance &i = append(slotted ? 0u : font_texture);
+-        const Rect t = apply({q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0});
+-        set4(i.rect, t.x, t.y, t.w, t.h);
+-        set_color(i.color_top, color);
+-        set_color(i.color_bottom, color);
+-        set4(i.params, range, 0.0f, slot, static_cast<float>(Shape::glyph));
+-        set4(i.extra, q.u0, q.v0, q.u1, q.v1);
+-    }
+-    return width;
++
++    bool needs_fallback = false;
++    if (fallback)
++    {
++        for (std::size_t i = 0; i < text.size();)
++        {
++            const std::uint32_t cp = next_codepoint(text, &i);
++            if (!font.has_glyph(cp) && fallback->has_glyph(cp))
++            {
++                needs_fallback = true;
++                break;
++            }
++        }
++    }
++
++    if (!fallback || !needs_fallback)
++    {
++        glyph_scratch_.clear();
++        const float width = font.layout(text, x, baseline, size, align, glyph_scratch_, tracking, nullptr);
++        for (const GlyphQuad &q : glyph_scratch_)
++        {
++            Instance &i = append(slotted ? 0u : font_texture);
++            const Rect t = apply({q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0});
++            set4(i.rect, t.x, t.y, t.w, t.h);
++            set_color(i.color_top, color);
++            set_color(i.color_bottom, color);
++            set4(i.params, range, 0.0f, slot, static_cast<float>(Shape::glyph));
++            set4(i.extra, q.u0, q.v0, q.u1, q.v1);
++        }
++        return width;
++    }
++
++    // Fallback-aware: render per codepoint, picking primary or fallback font.
++    const float w = font.measure(text, size, tracking, fallback);
++    float pen = x;
++    if (align == Align::center) pen -= w * 0.5f;
++    else if (align == Align::right) pen -= w;
++
++    for (std::size_t index = 0; index < text.size();)
++    {
++        std::size_t start = index;
++        std::uint32_t cp = next_codepoint(text, &index);
++        std::string_view ch = text.substr(start, index - start);
++        const Font *use = font.has_glyph(cp) ? &font : (fallback->has_glyph(cp) ? fallback : &font);
++        std::uint32_t tex = (use == &font) ? font_texture : fallback_texture;
++        const bool sl = is_font_handle(tex);
++        const float slot_id = sl ? static_cast<float>(tex & 0xfu) : 0.0f;
++
++        glyph_scratch_.clear();
++        use->layout(ch, pen, baseline, size, Align::left, glyph_scratch_, 0.0f, nullptr);
++        const float glyph_range = (use == &font) ? range : (use->sdf_range(size) * transform_.scale);
++        for (const GlyphQuad &q : glyph_scratch_)
++        {
++            Instance &inst = append(sl ? 0u : tex);
++            const Rect tr = apply({q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0});
++            set4(inst.rect, tr.x, tr.y, tr.w, tr.h);
++            set_color(inst.color_top, color);
++            set_color(inst.color_bottom, color);
++            set4(inst.params, glyph_range, 0.0f, slot_id, static_cast<float>(Shape::glyph));
++            set4(inst.extra, q.u0, q.v0, q.u1, q.v1);
++        }
++        pen += use->measure(ch, size, 0.0f, nullptr) + tracking;
++    }
++    return w;
+ }
+ 
+ void DrawList::push_clip(const Rect &r)
+--- a/src/gfx/draw_list.hpp
++++ b/src/gfx/draw_list.hpp
 @@ -16,7 +16,11 @@
  // The virtual canvas every screen is laid out in; the viewport scales it to
  // the surface (1080p, 1440p or 4K) so layouts never deal with real pixels.
@@ -14,7 +109,26 @@ diff -ruN a/src/gfx/draw_list.hpp b/src/gfx/draw_list.hpp
  
  struct Color
  {
-@@ -188,6 +192,20 @@
+@@ -70,7 +74,7 @@
+ // run of shapes: Renderer::create_font_texture returns a handle made of this
+ // base plus a slot number (1..kFontSlots) instead of a GL texture name.
+ constexpr std::uint32_t kFontHandleBase = 0xf0000000u;
+-constexpr std::uint32_t kFontSlots = 6;
++constexpr std::uint32_t kFontSlots = 8;
+ constexpr bool is_font_handle(std::uint32_t texture)
+ {
+     return (texture & 0xfffffff0u) == kFontHandleBase;
+@@ -177,7 +181,8 @@
+     // pixels between glyphs (small caps labels use 2-4). Returns the width.
+     float text(const Font &font, std::uint32_t font_texture, std::string_view text, float x,
+                float baseline, float size, Color color, Align align = Align::left,
+-               float tracking = 0.0f);
++               float tracking = 0.0f, const Font *fallback = nullptr,
++               std::uint32_t fallback_texture = 0);
+ 
+     // ---- state ----
+     void push_clip(const Rect &r); // intersected with the current clip
+@@ -188,6 +193,20 @@
      void pop_transform();
      void push_opacity(float opacity); // multiplies every colour's alpha
      void pop_opacity();
@@ -35,18 +149,286 @@ diff -ruN a/src/gfx/draw_list.hpp b/src/gfx/draw_list.hpp
  
      const std::vector<Instance> &instances() const
      {
-diff -ruN a/src/ui/glyphs.cpp b/src/ui/glyphs.cpp
---- a/src/ui/glyphs.cpp	2026-11-05 17:27:20.034979184 -0500
-+++ b/src/ui/glyphs.cpp	2026-11-05 17:27:20.039627519 -0500
+--- a/src/gfx/font.cpp
++++ b/src/gfx/font.cpp
+@@ -123,12 +123,12 @@
+     return it != kerns_.end() && it->first == first && it->second == second ? it->amount : 0.0f;
+ }
+ 
+-std::string Font::fit(std::string_view text, float size, float max_width, float tracking) const
+-{
+-    if (measure(text, size, tracking) <= max_width)
++std::string Font::fit(std::string_view text, float size, float max_width, float tracking, const Font *fallback) const
++{
++    if (measure(text, size, tracking, fallback) <= max_width)
+         return std::string(text);
+     constexpr std::string_view kEllipsis = "\xE2\x80\xA6";
+-    const std::string_view mark = has_glyph(0x2026) ? kEllipsis : std::string_view("...");
++    const std::string_view mark = (has_glyph(0x2026) || (fallback && fallback->has_glyph(0x2026))) ? kEllipsis : std::string_view("...");
+     std::string best;
+     for (std::size_t index = 0; index < text.size();)
+     {
+@@ -138,44 +138,54 @@
+         while (!candidate.empty() && candidate.back() == ' ')
+             candidate.pop_back();
+         candidate.append(mark);
+-        if (measure(candidate, size, tracking) > max_width)
++        if (measure(candidate, size, tracking, fallback) > max_width)
+             break;
+         best = std::move(candidate);
+     }
+     return best;
+ }
+ 
+-float Font::measure(std::string_view text, float size, float tracking) const
+-{
+-    const float scale = size / header_.pixel_size;
++float Font::measure(std::string_view text, float size, float tracking, const Font *fallback) const
++{
+     float width = 0.0f;
+     std::uint32_t previous = 0;
++    const Font *prev_font = nullptr;
+     int glyphs = 0;
+     for (std::size_t index = 0; index < text.size();)
+     {
+         std::uint32_t codepoint = next_codepoint(text, &index);
++        const Font *use = this;
+         const ff::Glyph *glyph = find(codepoint);
++        if (glyph == nullptr && fallback && fallback->has_glyph(codepoint))
++        {
++            use = fallback;
++            glyph = fallback->find(codepoint);
++        }
+         if (glyph == nullptr)
+         {
+             codepoint = '?';
++            use = this;
+             glyph = find(codepoint);
+             if (glyph == nullptr)
+                 continue;
+         }
+-        if (previous != 0)
+-            width += kern(previous, codepoint) * scale;
++        const float scale = size / use->header_.pixel_size;
++        if (previous != 0 && use == prev_font)
++            width += use->kern(previous, codepoint) * scale;
+         width += glyph->advance * scale;
+         previous = codepoint;
++        prev_font = use;
+         ++glyphs;
+     }
+     return glyphs > 1 ? width + tracking * static_cast<float>(glyphs - 1) : width;
+ }
+ 
+ float Font::layout(std::string_view text, float x, float y, float size, Align align,
+-                   std::vector<GlyphQuad> &quads, float tracking) const
+-{
+-    const float scale = size / header_.pixel_size;
+-    const float width = measure(text, size, tracking);
++                   std::vector<GlyphQuad> &quads, float tracking, const Font *fallback) const
++{
++    // When fallback is used, caller should handle per-font rendering; this layout
++    // only lays out glyphs that exist in this font (missing glyphs are skipped).
++    const float width = measure(text, size, tracking, fallback);
+     float pen = x;
+     if (align == Align::center)
+         pen -= width * 0.5f;
+@@ -184,39 +194,58 @@
+     const float inverse_w = 1.0f / static_cast<float>(header_.atlas_width);
+     const float inverse_h = 1.0f / static_cast<float>(header_.atlas_height);
+     std::uint32_t previous = 0;
++    const Font *prev_font = nullptr;
+     for (std::size_t index = 0; index < text.size();)
+     {
+         std::uint32_t codepoint = next_codepoint(text, &index);
++        const Font *use = this;
+         const ff::Glyph *glyph = find(codepoint);
++        if (glyph == nullptr && fallback && fallback->has_glyph(codepoint))
++        {
++            use = fallback;
++            glyph = fallback->find(codepoint);
++        }
+         if (glyph == nullptr)
+         {
+             codepoint = '?';
++            use = this;
+             glyph = find(codepoint);
+             if (glyph == nullptr)
+                 continue;
+         }
+-        if (previous != 0)
+-            pen += kern(previous, codepoint) * scale;
+-        if (glyph->w > 0 && glyph->h > 0)
+-        {
+-            GlyphQuad quad;
+-            quad.x0 = pen + glyph->offset_x * scale;
+-            quad.y0 = y + glyph->offset_y * scale;
+-            quad.x1 = quad.x0 + static_cast<float>(glyph->w) * scale;
+-            quad.y1 = quad.y0 + static_cast<float>(glyph->h) * scale;
+-            quad.u0 = static_cast<float>(glyph->x) * inverse_w;
+-            quad.v0 = static_cast<float>(glyph->y) * inverse_h;
+-            quad.u1 = static_cast<float>(glyph->x + glyph->w) * inverse_w;
+-            quad.v1 = static_cast<float>(glyph->y + glyph->h) * inverse_h;
+-            quads.push_back(quad);
+-        }
+-        pen += glyph->advance * scale + tracking;
++        const float scale = size / use->header_.pixel_size;
++        // Only emit quads for glyphs belonging to this font.
++        if (use == this)
++        {
++            if (previous != 0 && prev_font == this)
++                pen += kern(previous, codepoint) * scale;
++            if (glyph->w > 0 && glyph->h > 0)
++            {
++                GlyphQuad quad;
++                quad.x0 = pen + glyph->offset_x * scale;
++                quad.y0 = y + glyph->offset_y * scale;
++                quad.x1 = quad.x0 + static_cast<float>(glyph->w) * scale;
++                quad.y1 = quad.y0 + static_cast<float>(glyph->h) * scale;
++                quad.u0 = static_cast<float>(glyph->x) * inverse_w;
++                quad.v0 = static_cast<float>(glyph->y) * inverse_h;
++                quad.u1 = static_cast<float>(glyph->x + glyph->w) * inverse_w;
++                quad.v1 = static_cast<float>(glyph->y + glyph->h) * inverse_h;
++                quads.push_back(quad);
++            }
++            pen += glyph->advance * scale + tracking;
++        }
++        else
++        {
++            // Advance for fallback glyph without emitting.
++            pen += glyph->advance * scale + tracking;
++        }
+         previous = codepoint;
++        prev_font = use;
+     }
+     return width;
+ }
+ 
+-std::vector<std::string> Font::wrap(std::string_view text, float size, float max_width) const
++std::vector<std::string> Font::wrap(std::string_view text, float size, float max_width, float tracking, const Font *fallback) const
+ {
+     std::vector<std::string> lines;
+     std::string line;
+@@ -236,7 +265,7 @@
+             const std::string_view word = paragraph.substr(word_start, word_end - word_start);
+             const std::string candidate =
+                 line.empty() ? std::string(word) : line + " " + std::string(word);
+-            if (!line.empty() && measure(candidate, size) > max_width)
++            if (!line.empty() && measure(candidate, size, tracking, fallback) > max_width)
+             {
+                 lines.push_back(line);
+                 line.assign(word);
+--- a/src/gfx/font.hpp
++++ b/src/gfx/font.hpp
+@@ -39,11 +39,13 @@
+     }
+ 
+     // Width in pixels of one line of UTF-8 text at the given pixel size.
+-    // tracking is extra space between glyphs, in pixels.
+-    float measure(std::string_view text, float size, float tracking = 0.0f) const;
++    // tracking is extra space between glyphs, in pixels. When a codepoint is
++    // missing, fallback (when not null) is used for measurement/layout.
++    float measure(std::string_view text, float size, float tracking = 0.0f,
++                  const Font *fallback = nullptr) const;
+     // text, or its longest prefix plus an ellipsis that fits max_width.
+     std::string fit(std::string_view text, float size, float max_width,
+-                    float tracking = 0.0f) const;
++                    float tracking = 0.0f, const Font *fallback = nullptr) const;
+     float ascent(float size) const
+     {
+         return header_.ascent * size / header_.pixel_size;
+@@ -65,10 +67,12 @@
+     // Lays out one line with its baseline at y. x is the left edge, centre or
+     // right edge depending on align. Appends to quads; returns the advance.
+     float layout(std::string_view text, float x, float y, float size, Align align,
+-                 std::vector<GlyphQuad> &quads, float tracking = 0.0f) const;
++                 std::vector<GlyphQuad> &quads, float tracking = 0.0f,
++                 const Font *fallback = nullptr) const;
+ 
+     // Breaks text into lines no wider than max_width (at word boundaries).
+-    std::vector<std::string> wrap(std::string_view text, float size, float max_width) const;
++    std::vector<std::string> wrap(std::string_view text, float size, float max_width,
++                                  float tracking = 0.0f, const Font *fallback = nullptr) const;
+ 
+     std::uint16_t atlas_width() const
+     {
+--- a/src/gfx/gl_batch.cpp
++++ b/src/gfx/gl_batch.cpp
+@@ -77,7 +77,7 @@
+ constexpr const char *kFragment = R"(
+ layout(location = 0) uniform vec4 u_viewport;
+ layout(location = 2) uniform sampler2D u_texture;
+-layout(location = 3) uniform sampler2D u_fonts[6];
++layout(location = 3) uniform sampler2D u_fonts[8];
+ in vec2 v_local;
+ in vec2 v_virtual;
+ in vec2 v_uv;
+@@ -414,8 +414,8 @@
+     }
+     glUseProgram(program_);
+     glUniform1i(2, 0);
+-    // Font atlases on units 1..4 for the whole frame; unit 0 changes per run.
+-    const GLint font_units[kFontSlots] = {1, 2, 3, 4, 5, 6};
++    // Font atlases on units 1..kFontSlots for the whole frame; unit 0 changes per run.
++    const GLint font_units[kFontSlots] = {1, 2, 3, 4, 5, 6, 7, 8};
+     glUniform1iv(3, static_cast<GLsizei>(kFontSlots), font_units);
+     for (std::uint32_t slot = 0; slot < font_count_; ++slot)
+     {
+--- a/src/ui/fonts.hpp
++++ b/src/ui/fonts.hpp
+@@ -20,10 +20,12 @@
+ {
+     const gfx::Font *font = nullptr;
+     std::uint32_t texture = 0;
++    const gfx::Font *fallback = nullptr;
++    std::uint32_t fallback_texture = 0;
+ 
+     float measure(std::string_view text, float size, float tracking = 0.0f) const
+     {
+-        return font->measure(text, size, tracking);
++        return font->measure(text, size, tracking, fallback);
+     }
+ };
+ 
+@@ -43,7 +45,8 @@
+                   float baseline, float size, gfx::Color color, gfx::Align align = gfx::Align::left,
+                   float tracking = 0.0f)
+ {
+-    return list.text(*font.font, font.texture, value, x, baseline, size, color, align, tracking);
++    return list.text(*font.font, font.texture, value, x, baseline, size, color, align, tracking,
++                     font.fallback, font.fallback_texture);
+ }
+ 
+ // ASCII upper case, for small tracked labels ("CONTINUE PLAYING").
+@@ -65,14 +68,14 @@
+                        float y, float size, float width, float line_height, gfx::Color color,
+                        int max_lines = 99, gfx::Align align = gfx::Align::left)
+ {
+-    const std::vector<std::string> lines = font.font->wrap(value, size, width);
++    const std::vector<std::string> lines = font.font->wrap(value, size, width, 0.0f, font.fallback);
+     int drawn = 0;
+     for (const std::string &line : lines)
+     {
+         const bool last =
+             drawn + 1 == max_lines && lines.size() > static_cast<std::size_t>(max_lines);
+         if (last)
+-            text(list, font, font.font->fit(line + " \xE2\x80\xA6", size, width), x, y, size, color,
++            text(list, font, font.font->fit(line + " \xE2\x80\xA6", size, width, 0.0f, font.fallback), x, y, size, color,
+                  align);
+         else
+             text(list, font, line, x, y, size, color, align);
+--- a/src/ui/glyphs.cpp
++++ b/src/ui/glyphs.cpp
 @@ -22,9 +22,24 @@
      text(list, fonts.semibold, value, cx, cy + size * 0.36f, size, style.ink, gfx::Align::center);
  }
  
 -void face(gfx::DrawList &list, const GlyphStyle &style, Button button, float cx, float cy,
 -          float size)
+-{
 +void face(gfx::DrawList &list, const Fonts &fonts, const GlyphStyle &style, Button button, float cx,
 +          float cy, float size)
- {
++{
 +#if defined(HUI_DECK_GLYPHS)
 +    // RommDeck: the Steam Deck's face buttons, lettered in place of the
 +    // DualSense symbols they stand for (Cross is A, the south button).
@@ -102,9 +484,8 @@ diff -ruN a/src/ui/glyphs.cpp b/src/ui/glyphs.cpp
          const float h = size * 0.72f;
          list.bordered_rect({x, cy - h * 0.5f, w, h}, h * 0.22f, style.body, 1.5f, style.edge);
          list.line(cx, cy - h * 0.3f, cx, cy + h * 0.3f, 1.5f, style.edge);
-diff -ruN a/src/ui/glyphs.hpp b/src/ui/glyphs.hpp
---- a/src/ui/glyphs.hpp	2026-11-05 17:27:20.034997958 -0500
-+++ b/src/ui/glyphs.hpp	2026-11-05 17:27:20.039580902 -0500
+--- a/src/ui/glyphs.hpp
++++ b/src/ui/glyphs.hpp
 @@ -65,7 +65,7 @@
  {
      float size = 40.0f;

@@ -111,4 +111,6 @@ add_custom_command(TARGET rommdeck POST_BUILD
 	COMMAND ${CMAKE_COMMAND} -E copy_directory ${KIT}/assets/fonts $<TARGET_FILE_DIR:rommdeck>/assets/fonts
 	COMMAND ${CMAKE_COMMAND} -E copy_directory ${KIT}/assets/audio $<TARGET_FILE_DIR:rommdeck>/assets/audio
 	# RommPS's menu sounds (used with permission, platform/ps5/app/rommps/ps5/SOUNDS-LICENCE.txt)
-	COMMAND ${CMAKE_COMMAND} -E copy_directory ${REPO}/platform/ps5/app/assets/primary-menu-sounds $<TARGET_FILE_DIR:rommdeck>/assets/sounds)
+	COMMAND ${CMAKE_COMMAND} -E copy_directory ${REPO}/platform/ps5/app/assets/primary-menu-sounds $<TARGET_FILE_DIR:rommdeck>/assets/sounds
+	# Japanese fallback font (baked SDF) for rendering CJK game names.
+	COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_LIST_DIR}/assets/fonts $<TARGET_FILE_DIR:rommdeck>/assets/fonts)
