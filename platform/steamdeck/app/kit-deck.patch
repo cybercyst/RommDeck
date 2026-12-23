@@ -363,7 +363,18 @@
  in vec2 v_local;
  in vec2 v_virtual;
  in vec2 v_uv;
-@@ -414,8 +414,8 @@
+@@ -159,6 +159,10 @@
+             sdf = texture(u_fonts[4], v_uv).r;
+         else if (slot == 6)
+             sdf = texture(u_fonts[5], v_uv).r;
++        else if (slot == 7)
++            sdf = texture(u_fonts[6], v_uv).r;
++        else if (slot == 8)
++            sdf = texture(u_fonts[7], v_uv).r;
+         else
+             sdf = texture(u_texture, v_uv).r;
+         float distance = (sdf - 0.5) * 2.0 * v_params.x;
+@@ -414,8 +418,8 @@
      }
      glUseProgram(program_);
      glUniform1i(2, 0);
