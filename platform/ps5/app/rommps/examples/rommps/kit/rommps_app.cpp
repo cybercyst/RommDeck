@@ -106,8 +106,9 @@ double num(const cJSON *o, const char *key, double fallback = 0)
 }
 
 // The faces the screen draws text with (set_text_fonts). plain() keeps a
-// character only when all of them have it.
+// character only when all of them have it, or the Japanese fallback covers it.
 const hui::gfx::Font *g_text_fonts[4] = {};
+const hui::gfx::Font *g_text_fallback = nullptr;
 
 // What ps5/ui/setup-kit.sh bakes into them: the kit's "european" set and its
 // symbols. Only asked before the fonts are loaded.
@@ -127,6 +128,8 @@ bool baked(unsigned cp)
 
 bool drawable(unsigned cp)
 {
+    if (g_text_fallback && g_text_fallback->has_glyph(cp))
+        return true;
     if (!g_text_fonts[0])
         return baked(cp);
     for (const hui::gfx::Font *f : g_text_fonts)
@@ -426,6 +429,7 @@ void set_text_fonts(const hui::ui::Fonts &fonts)
     const hui::ui::FontRef *faces[] = {&fonts.regular, &fonts.semibold, &fonts.display, &fonts.mono};
     for (int i = 0; i < 4; ++i)
         g_text_fonts[i] = faces[i]->font;
+    g_text_fallback = faces[0]->fallback;
 }
 
 App &app()
