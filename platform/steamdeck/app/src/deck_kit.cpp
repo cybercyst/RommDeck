@@ -123,7 +123,7 @@ bool Kit::init(const std::string &assets_dir)
     {
         std::string data;
         const std::string path = assets + "/fonts/japanese-fallback.huifont";
-        if (hui::save::read_file(path, &data) && jp_fallback_.load(data))
+        if (hui::save::read_file(path, &data, 32u << 20) && jp_fallback_.load(data))
         {
             jp_fallback_ready_ = true;
             const std::uint32_t tex = renderer.create_font_texture(jp_fallback_);
